@@ -1,0 +1,8 @@
+# build outputs (download the APK from Releases instead)
+*.apk
+*.apk.idsig
+*.aab
+# signing keys and secrets never go in the repo
+*.jks
+*.keystore
+keystore-password.txt

@@ -1,0 +1,38 @@
+[
+ {
+  "id": "en-in",
+  "name": "English (India)",
+  "url": "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip",
+  "size": 37573330
+ },
+ {
+  "id": "en-us",
+  "name": "English (US)",
+  "url": "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip",
+  "size": 41205931
+ },
+ {
+  "id": "whisper-base",
+  "name": "Whisper Base · English, ગુજરાતી, हिंदी",
+  "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
+  "size": 59707625,
+  "kind": "bin",
+  "note": "Understands commands much better. Fast."
+ },
+ {
+  "id": "whisper-small",
+  "name": "Whisper Small · best Gujarati",
+  "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+  "size": 190085487,
+  "kind": "bin",
+  "note": "More accurate, about 2x slower."
+ },
+ {
+  "id": "spk",
+  "name": "Voice ID · only my voice",
+  "url": "https://alphacephei.com/vosk/models/vosk-model-spk-0.4.zip",
+  "size": 13869103,
+  "kind": "zip",
+  "note": "Lets Nova ignore other people and TV."
+ }
+]

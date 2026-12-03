@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Pocket AI</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <button class="icon-btn" id="histBtn" aria-label="Chats"></button>
+  <button class="title" id="titleBtn">
+    <span id="aname">Nova</span>
+    <span class="sub" id="modelName">No model</span>
+  </button>
+  <button class="switch" id="powerSw" role="switch" aria-checked="false" aria-label="Assistant on or off">
+    <span class="knob"></span><span class="lbl" id="powerLbl">Off</span>
+  </button>
+</header>
+
+<main>
+  <!-- CHAT -->
+  <section id="v-chat" class="view">
+    <div id="msgs" class="msgs"></div>
+    <div id="empty" class="empty">
+      <h1 id="hello">How can I help?</h1>
+      <div class="suggest">
+        <button data-q="Play Afreen Afreen"><b>Play a song</b><span>Afreen Afreen</span></button>
+        <button data-q="Set a timer for 5 minutes"><b>Set a timer</b><span>for 5 minutes</span></button>
+        <button data-q="Remind me to drink water in 30 minutes"><b>Remind me</b><span>to drink water</span></button>
+        <button data-q="Explain how a phone battery works, simply"><b>Explain</b><span>how a battery works</span></button>
+      </div>
+    </div>
+    <div class="composer-wrap">
+      <div class="composer">
+        <div id="attachPrev" class="attach-prev hide"><img id="attachImg" alt=""><button id="attachX" aria-label="Remove photo">×</button></div>
+        <textarea id="inp" rows="1" placeholder="Message Nova"></textarea>
+        <div class="composer-row">
+          <button class="icon-btn small" id="attachBtn" aria-label="Add photo"></button>
+          <button class="icon-btn small" id="agentBtn" aria-label="Web agent"></button>
+          <button class="pill-btn model-pick" id="modelPick" aria-label="Choose model"><span id="modelPickName">Auto</span><span class="caret"></span></button>
+          <span class="grow"></span>
+          <button class="icon-btn" id="micBtn" aria-label="Speak"></button>
+          <button class="send" id="sendBtn" aria-label="Send"></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VOICE -->
+  <section id="v-voice" class="view hide">
+    <div class="hero">
+      <button id="bigPower" class="orb-btn" aria-label="On or off"><span class="ring"></span><span id="bigIcon"></span></button>
+      <div id="pwLabel" class="pw-label">Off</div>
+      <div id="vStatus" class="muted">Tap to turn on</div>
+      <div id="wave" class="wave hide"><i></i><i></i><i></i><i></i><i></i></div>
+      <div id="vHeard" class="v-heard"></div>
+      <div id="vReply" class="v-reply"></div>
+      <button class="btn" id="talkBtn"></button>
+      <button class="btn" id="trainBtn"></button>
+    </div>
+    <h3 class="sec">Setup</h3>
+    <div id="checklist" class="group"></div>
+    <h3 class="sec">Try saying</h3>
+    <div class="chips wrap" id="tryList"></div>
+  </section>
+
+  <!-- MODELS -->
+  <section id="v-models" class="view hide">
+    <div class="stats" id="devInfo"></div>
+    <h3 class="sec">Auto-switch</h3>
+    <div class="group" id="roles"></div>
+    <p class="fine">Nova listens and does phone actions with the <b>Fast</b> model. Questions that need thinking go to the <b>Smart</b> model. If a model refuses, the <b>Uncensored</b> one answers.</p>
+    <div class="seg" id="mFilter">
+      <button class="on" data-f="all">All</button>
+      <button data-f="have">Downloaded</button>
+      <button data-f="fast">Fast</button>
+      <button data-f="vision">Sees images</button>
+      <button data-f="uncensored">Uncensored</button>
+      <button data-f="heavy">Heavy</button>
+    </div>
+    <div id="modelList" class="list"></div>
+    <h3 class="sec">Speech recognition</h3>
+    <div id="voiceList" class="group"></div>
+    <button class="btn ghost wide" id="addModelBtn">Add a GGUF link</button>
+    <p class="fine">Models download from Hugging Face. After that, everything runs on this phone with no internet.</p>
+  </section>
+
+  <!-- NOTES -->
+  <section id="v-notes" class="view hide">
+    <div class="addrow">
+      <input id="noteInp" placeholder="New note">
+      <button class="send" id="addNoteBtn" aria-label="Add note"></button>
+    </div>
+    <h3 class="sec">Reminders</h3>
+    <div id="remList" class="group"></div>
+    <h3 class="sec">Notes</h3>
+    <div id="noteList" class="group"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="v-settings" class="view hide">
+    <h3 class="sec">Assistant</h3>
+    <div class="group form">
+      <label class="field"><span>Name</span><input id="s-name" maxlength="16" placeholder="Nova"></label>
+      <div id="wakeCheck" class="fine in"></div>
+      <label class="field col"><span>Personality</span><textarea id="s-system" rows="3" placeholder="e.g. Talk like a friendly teacher. Reply in Hinglish."></textarea></label>
+    </div>
+
+    <h3 class="sec">About me</h3>
+    <button class="group row-link" id="aboutBtn">
+      <div class="tx"><b>What Nova knows about you</b><small id="aboutSummary">Nothing saved yet</small></div>
+      <div class="meter"><i id="aboutMeter"></i></div>
+    </button>
+    <div class="group form">
+      <label class="field"><span>Learn from my messages</span><input type="checkbox" id="s-learn" class="tg"></label>
+      <label class="field"><span>Save memory in background<small style="display:block;opacity:.65;font-size:12px">Frees the AI after 5 min idle, reloads on "Hey Nova"</small></span><input type="checkbox" id="s-lowRam" class="tg"></label>
+    </div>
+
+    <h3 class="sec">Voice</h3>
+    <button class="group row-link" id="voiceBtn">
+      <div class="tx"><b>Voice</b><small id="voiceSummary">Phone voice</small></div><span class="chev"></span>
+    </button>
+    <div class="group form">
+      <label class="field"><span>Expressive tone</span><input type="checkbox" id="s-expressive" class="tg"></label>
+      <label class="field"><span>Speak replies</span><input type="checkbox" id="s-speak" class="tg"></label>
+      <label class="field col"><span>Speed <b id="rateV">1.0×</b></span><input type="range" id="s-speechRate" min="60" max="160" step="5"></label>
+      <label class="field col"><span>Pitch <b id="pitchV">1.0×</b></span><input type="range" id="s-speechPitch" min="70" max="140" step="5"></label>
+    </div>
+
+    <h3 class="sec">Listening</h3>
+    <div class="group form">
+      <label class="field"><span>Need "Hey" before the name</span><input type="checkbox" id="s-strictWake" class="tg"></label>
+      <label class="field"><span>Only wake for my voice</span><input type="checkbox" id="s-onlyMe" class="tg"></label>
+      <label class="field"><span>Understand Gujarati &amp; Hindi (Whisper)</span><input type="checkbox" id="s-useWhisper" class="tg"></label>
+      <label class="field"><span>Speech language</span>
+        <select id="s-voiceModel"><option value="en-in">English (India)</option><option value="en-us">English (US)</option></select></label>
+      <label class="field"><span>Music app</span>
+        <select id="s-music"><option value="auto">Auto</option><option value="metrolist">Metrolist</option><option value="ytmusic">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="local">Phone songs</option></select></label>
+      <label class="field"><span>AI can use phone actions</span><input type="checkbox" id="s-aiActions" class="tg"></label>
+    </div>
+
+    <h3 class="sec">Performance</h3>
+    <div class="group form">
+      <label class="field"><span>Auto-switch models</span><input type="checkbox" id="s-autoSwitch" class="tg"></label>
+      <label class="field col"><span>Turn off below battery <b id="batV">20%</b></span><input type="range" id="s-battery" min="0" max="50" step="5"></label>
+      <label class="field col"><span>CPU cores for AI <b id="thrV">4</b></span><input type="range" id="s-threads" min="2" max="6" step="1"></label>
+      <label class="field"><span>Memory (context)</span>
+        <select id="s-ctx"><option value="1024">Short</option><option value="2048">Normal</option><option value="4096">Long</option></select></label>
+      <label class="field col"><span>Creativity <b id="tmpV">0.7</b></span><input type="range" id="s-temp" min="0" max="120" step="10"></label>
+    </div>
+
+    <h3 class="sec">Appearance</h3>
+    <div class="group form">
+      <label class="field"><span>Theme</span>
+        <select id="s-theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    </div>
+
+    <h3 class="sec">Phone</h3>
+    <div class="group">
+      <button class="row-link plain" data-ask="assistant"><div class="tx"><b>Set as phone assistant</b><small>Long-press power to open Nova</small></div><span class="chev"></span></button>
+      <button class="row-link plain" data-ask="tts"><div class="tx"><b>Phone voices</b><small>Install more voices (e.g. Hindi)</small></div><span class="chev"></span></button>
+      <button class="row-link plain" data-ask="appinfo"><div class="tx"><b>App permissions</b></div><span class="chev"></span></button>
+      <button class="row-link plain danger" id="clearChatsBtn"><div class="tx"><b>Delete all chats</b></div></button>
+    </div>
+    <p class="fine">Private by design: chats, notes, voice and "About me" stay on this phone. Internet is only used to download models and when you ask to search or play online.</p>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-t="chat" class="on"><span data-i="chat"></span>Chat</button>
+  <button data-t="voice"><span data-i="mic"></span>Voice</button>
+  <button data-t="models"><span data-i="cpu"></span>Models</button>
+  <button data-t="notes"><span data-i="note"></span>Notes</button>
+  <button data-t="settings"><span data-i="gear"></span>Settings</button>
+</nav>
+
+<div id="sheet" class="sheet hide"><div class="sheet-box" id="sheetBox"></div></div>
+<div id="toast" class="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
