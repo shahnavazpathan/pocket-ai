@@ -144,6 +144,7 @@ public class MainActivity extends Activity implements App.UiSink {
                 "contacts", has(android.Manifest.permission.READ_CONTACTS),
                 "phone", has(android.Manifest.permission.CALL_PHONE),
                 "music", has("android.permission.READ_MEDIA_AUDIO"),
+                "bt", android.os.Build.VERSION.SDK_INT < 31 || has("android.permission.BLUETOOTH_CONNECT"),
                 "overlay", Settings.canDrawOverlays(this),
                 "battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()));
     }
@@ -155,6 +156,17 @@ public class MainActivity extends Activity implements App.UiSink {
     }
 
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
+
+    /** RECORD_AUDIO, plus BLUETOOTH_CONNECT on Android 12+ so a paired headset's mic can be used. */
+    private String[] micPerms(boolean notify) {
+        boolean bt = android.os.Build.VERSION.SDK_INT >= 31;
+        String[] p = new String[1 + (bt ? 1 : 0) + (notify ? 1 : 0)];
+        int i = 0;
+        p[i++] = android.Manifest.permission.RECORD_AUDIO;
+        if (bt) p[i++] = "android.permission.BLUETOOTH_CONNECT";
+        if (notify) p[i] = "android.permission.POST_NOTIFICATIONS";
+        return p;
+    }
 
     /** Methods the page can call as PA.xxx(). */
     class Bridge {
@@ -180,8 +192,12 @@ public class MainActivity extends Activity implements App.UiSink {
         }
         @JavascriptInterface public String power(boolean on) {
             if (on && !has(android.Manifest.permission.RECORD_AUDIO)) {
-                runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"}, 7));
+                runOnUiThread(() -> requestPermissions(micPerms(true), 7));
                 return "asking";
+            }
+            // ask once for the headset permission (Android 12+); the phone mic keeps working without it
+            if (on && android.os.Build.VERSION.SDK_INT >= 31 && !has("android.permission.BLUETOOTH_CONNECT")) {
+                runOnUiThread(() -> requestPermissions(micPerms(false), 9));
             }
             final String[] err = {null};
             runOnUiThread(() -> err[0] = Power.set(MainActivity.this, on));
@@ -280,7 +296,7 @@ public class MainActivity extends Activity implements App.UiSink {
         /** Mic button / assistant gesture: listen once, then send what was heard. */
         @JavascriptInterface public String listen(String chatId, boolean speakReply) {
             if (!has(android.Manifest.permission.RECORD_AUDIO)) {
-                runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8));
+                runOnUiThread(() -> requestPermissions(micPerms(false), 8));
                 return "need-mic";
             }
             Speaker.stop();
@@ -315,7 +331,7 @@ public class MainActivity extends Activity implements App.UiSink {
             runOnUiThread(() -> {
                 try {
                     switch (what) {
-                        case "mic": requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 1); break;
+                        case "mic": requestPermissions(micPerms(false), 1); break;
                         case "notify": requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2); break;
                         case "contacts": requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.CALL_PHONE}, 3); break;
                         case "music": requestPermissions(new String[]{"android.permission.READ_MEDIA_AUDIO"}, 4); break;

@@ -1,12 +1,18 @@
 package com.pocketai.assistant;
 
 import android.annotation.SuppressLint;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AutomaticGainControl;
 import android.media.audiofx.NoiseSuppressor;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -50,6 +56,14 @@ public class Voice {
     private static final short[] RING = new short[RATE * 30];
     private static int ringPos, loudFrames;
 
+    // ---- microphone routing: a connected Bluetooth (TWS) headset mic, else the phone mic ----
+    private static AudioDeviceCallback devCallback;
+    private static volatile boolean reroute;   // a device was added/removed; pick the route again
+    private static volatile int routeGen;      // bumped when the microphone actually changes
+    private static int btMicId = -1;           // id of the input in use, -1 = phone mic
+    private static boolean btRoute;            // the SCO/communication route is open
+    private static boolean commMode;           // we put the audio manager in communication mode for SCO
+
     /** Saves the last 30 s the mic heard as a WAV file (for tuning the wake word to the owner's voice). */
     static void dumpMic(java.io.File out) {
         try {
@@ -79,6 +93,92 @@ public class Voice {
             }
         } catch (Exception ignored) {}
         return false;
+    }
+
+    // ---- Bluetooth microphone ----
+
+    private static AudioManager am() { return App.I.getSystemService(AudioManager.class); }
+
+    /** The connected Bluetooth headset's microphone, or null when there is none. */
+    static AudioDeviceInfo btInput() {
+        try {
+            for (AudioDeviceInfo d : am().getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET) return d;
+            }
+        } catch (Throwable t) { Log.w(TAG, "mic devices", t); }
+        return null;
+    }
+
+    /** The Bluetooth device to use as the communication route (SCO/BLE), or null. */
+    private static AudioDeviceInfo btComm() {
+        try {
+            for (AudioDeviceInfo d : am().getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET) return d;
+            }
+        } catch (Throwable t) { Log.w(TAG, "mic route devices", t); }
+        return null;
+    }
+
+    /**
+     * Listens on the Bluetooth headset when one is connected, and on the phone mic when it is not.
+     * Opening the communication route (SCO on older Android, setCommunicationDevice on 12+) is what
+     * actually switches a TWS earbud microphone on; setPreferredDevice then binds the AudioRecord to it.
+     */
+    @SuppressLint("MissingPermission")
+    private static void routeMic(AudioRecord rec) {
+        AudioDeviceInfo in = btInput();
+        AudioDeviceInfo out = btComm();
+        boolean want = in != null || out != null;
+        int id = in != null ? in.getId() : -1;
+        if (want != btRoute || id != btMicId) {
+            btRoute = want; btMicId = id;
+            try {
+                AudioManager a = am();
+                if (want) {
+                    // open the route first: on many phones the headset mic is not listed until it is up
+                    if (Build.VERSION.SDK_INT >= 31) a.setCommunicationDevice(out != null ? out : in);
+                    else {
+                        a.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                        a.startBluetoothSco();
+                        a.setBluetoothScoOn(true);
+                        commMode = true;
+                    }
+                    Log.i(TAG, "mic: Bluetooth headset connected, listening on its microphone");
+                } else {
+                    if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice();
+                    else if (commMode) {
+                        a.stopBluetoothSco();
+                        a.setBluetoothScoOn(false);
+                        a.setMode(AudioManager.MODE_NORMAL);
+                        commMode = false;
+                    }
+                    Log.i(TAG, "mic: no headset, using the phone microphone");
+                }
+            } catch (Throwable t) { Log.w(TAG, "mic route", t); }
+            routeGen++;
+        }
+        if (rec != null) {
+            try { rec.setPreferredDevice(in); } catch (Throwable t) { Log.w(TAG, "mic preferred device", t); }
+        }
+    }
+
+    /** Give the SCO/communication route back when the microphone loop stops. */
+    @SuppressLint("MissingPermission")
+    private static void releaseRoute() {
+        try {
+            AudioManager a = am();
+            if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice();
+            else if (commMode) {
+                a.stopBluetoothSco();
+                a.setBluetoothScoOn(false);
+                a.setMode(AudioManager.MODE_NORMAL);
+            }
+        } catch (Throwable ignored) {}
+        commMode = false;
+        btMicId = -1;
+        btRoute = false;
     }
 
     // ---- wake word tuning: for a few minutes, save each short phrase heard (and whether it woke Nova) ----
@@ -312,6 +412,14 @@ public class Voice {
             if (AcousticEchoCanceler.isAvailable()) { aec = AcousticEchoCanceler.create(sid); if (aec != null) aec.setEnabled(true); }
             if (AutomaticGainControl.isAvailable()) { agc = AutomaticGainControl.create(sid); if (agc != null) agc.setEnabled(true); }
             rec.startRecording();
+            // follow the headset: its mic while it is connected, the phone mic otherwise
+            routeMic(rec);
+            devCallback = new AudioDeviceCallback() {
+                @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { reroute = true; }
+                @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { reroute = true; }
+            };
+            try { am().registerAudioDeviceCallback(devCallback, new Handler(Looper.getMainLooper())); }
+            catch (Throwable t) { Log.w(TAG, "mic callback", t); devCallback = null; }
             short[] buf = new short[RATE / 10]; // 100 ms
             String w = wakeWord();
             ShortBuffer utt = new ShortBuffer(RATE * 12);   // audio of the current wake-recogniser utterance
@@ -324,7 +432,20 @@ public class Voice {
             boolean enrollMode = false;
             lastSound = System.currentTimeMillis(); micWarned = false; lvlAt = lastSound; lvlMax = 0;
             long wakeFed = 0; // samples given to the wake recogniser since it was created/reset (its word times count from there)
+            long lastRoute = 0;
             while (running) {
+                long nowMs = System.currentTimeMillis();
+                if (reroute || nowMs - lastRoute > 5000) {
+                    reroute = false; lastRoute = nowMs;
+                    int gen = routeGen;
+                    routeMic(rec);
+                    if (gen != routeGen) {
+                        // the microphone changed: throw away audio half-heard from the old device
+                        if (wake != null) { wake.reset(); utt.clear(); wakeFed = 0; }
+                        if (cmd != null) { cmd.reset(); said.clear(); cmdStart = nowMs; lastVoice = nowMs; }
+                        recent.clear();
+                    }
+                }
                 int n = rec.read(buf, 0, buf.length);
                 if (n <= 0) continue;
                 short[] inj = injected; // test recording fed in place of the mic (silent, works with earbuds)
@@ -496,6 +617,12 @@ public class Voice {
             Log.e(TAG, "voice loop error", t);
             App.emit("voice", App.obj("state", "error", "error", String.valueOf(t.getMessage())));
         } finally {
+            if (devCallback != null) {
+                try { am().unregisterAudioDeviceCallback(devCallback); } catch (Throwable ignored) {}
+                devCallback = null;
+            }
+            reroute = false;
+            releaseRoute();
             if (rec != null) { try { rec.stop(); } catch (Exception ignored) {} rec.release(); }
             if (ns != null) ns.release();
             if (aec != null) aec.release();
