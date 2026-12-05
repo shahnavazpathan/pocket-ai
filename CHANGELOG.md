@@ -3,6 +3,12 @@
 All notable changes to Pocket AI. Versions follow [Semantic Versioning](https://semver.org):
 **MAJOR**.**MINOR**.**PATCH** — patch = bug fixes, minor = new features, major = big or breaking changes.
 
+## [1.1.0] - 2026-12-05
+
+### Added
+- Bluetooth headset microphone: when earbuds or a headset are connected, Nova listens through their mic; it switches back to the phone mic when they disconnect, even in the middle of a session.
+- Asks for the Bluetooth permission together with the microphone permission (Android 12+).
+
 ## [1.0.0] - 2026-12-03
 
 First public release.
