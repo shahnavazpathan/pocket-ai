@@ -385,13 +385,14 @@ function renderChecklist() {
     ["phone", "Contacts (for calls)", p.contacts, () => PA.ask("contacts")],
     ["music", "Songs on this phone", p.music, () => PA.ask("music")],
     ["grid", "Open apps by voice + listening animation", p.overlay, () => PA.ask("overlay")],
-    ["wave", "Understands Gujarati & Hindi (Whisper)", S.whisper, () => { tab("models"); setTimeout(() => $("#voiceList").scrollIntoView(), 200); }],
+    ["wave", "Much better recognition (Whisper)", S.whisper, () => { tab("models"); setTimeout(() => $("#voiceList").scrollIntoView(), 200); }],
     ["user", "Teach “Hey Nova” my voice", S.wakeTrained, () => trainVoice()],
     ["battery", "Run in background", p.battery, () => PA.ask("battery")],
     ["spark", "Phone assistant (long-press power)", null, () => PA.ask("assistant")],
   ];
   let h = "";
   if (S.voiceReady && S.wakeOk === false) h += `<div class="item"><span class="ic">${icon("alert")}</span><div class="tx"><b>“${esc(S.wake)}” is hard to recognise</b><small>Pick another name in Settings</small></div></div>`;
+  if (S.voiceReady && !S.whisper && S.settings?.useWhisper !== false) h += `<div class="item" onclick="tab('models')"><span class="ic">${icon("alert")}</span><div class="tx"><b>Words get misheard?</b><small>Download Whisper Base (60 MB) in Models. It is much more accurate than the small speech model.</small></div><button class="go">Open</button></div>`;
   rows.forEach(([ic, t, ok], i) => h += `<div class="item" data-i="${i}"><span class="ic">${icon(ic)}</span><div class="tx"><b>${t}</b></div>${ok ? `<span class="ok">${icon("check")}</span>` : `<button class="go">${ok === null ? "Open" : "Allow"}</button>`}</div>`);
   $("#checklist").innerHTML = h;
   $$("#checklist .item[data-i]").forEach(e => { const r = rows[+e.dataset.i]; if (!r[2]) e.onclick = r[3]; });
@@ -514,7 +515,7 @@ function loadNotes() {
 $("#addNoteBtn").onclick = () => { const v = $("#noteInp").value.trim(); if (!v) return; PA.addNote(v); $("#noteInp").value = ""; };
 
 // ---------------- settings ----------------
-const SKEYS = ["onlyMe", "useWhisper", "name", "system", "music", "speak", "aiActions", "strictWake", "voiceModel", "battery", "threads", "ctx", "temp", "autoSwitch", "learn", "lowRam", "expressive", "speechRate", "speechPitch", "theme"];
+const SKEYS = ["onlyMe", "useWhisper", "useHeadsetMic", "name", "system", "music", "speak", "aiActions", "strictWake", "voiceModel", "battery", "threads", "ctx", "temp", "autoSwitch", "learn", "lowRam", "expressive", "speechRate", "speechPitch", "theme"];
 function loadSettings() {
   S = J(PA.state());
   const s = S.settings || {};

@@ -121,6 +121,12 @@ public class Voice {
         return null;
     }
 
+    private static String rates(AudioDeviceInfo d) {
+        StringBuilder b = new StringBuilder();
+        for (int r : d.getSampleRates()) { if (b.length() > 0) b.append('/'); b.append(r); }
+        return b.length() == 0 ? "unknown" : b.toString();
+    }
+
     /**
      * Listens on the Bluetooth headset when one is connected, and on the phone mic when it is not.
      * Opening the communication route (SCO on older Android, setCommunicationDevice on 12+) is what
@@ -128,8 +134,11 @@ public class Voice {
      */
     @SuppressLint("MissingPermission")
     private static void routeMic(AudioRecord rec) {
-        AudioDeviceInfo in = btInput();
-        AudioDeviceInfo out = btComm();
+        // A headset mic is convenient, but Bluetooth call audio is often narrowband (8 kHz)
+        // and heavily processed, which can make recognition worse than the phone mic.
+        boolean allowBt = App.flag("useHeadsetMic", true);
+        AudioDeviceInfo in = allowBt ? btInput() : null;
+        AudioDeviceInfo out = allowBt ? btComm() : null;
         boolean want = in != null || out != null;
         int id = in != null ? in.getId() : -1;
         if (want != btRoute || id != btMicId) {
@@ -146,6 +155,12 @@ public class Voice {
                         commMode = true;
                     }
                     Log.i(TAG, "mic: Bluetooth headset connected, listening on its microphone");
+                    if (in != null) {
+                        Log.i(TAG, "mic: headset input " + in.getProductName() + ", sample rates " + rates(in));
+                        boolean wide = false;
+                        for (int r : in.getSampleRates()) if (r >= 16000) wide = true;
+                        if (!wide) Log.w(TAG, "mic: headset mic is narrowband (8 kHz); turn off 'Use headset microphone' if words are wrong");
+                    }
                 } else {
                     if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice();
                     else if (commMode) {
@@ -284,6 +299,7 @@ public class Voice {
     private static boolean micWarned;
     /** Audio of the command said in the same breath as the wake word (fed to the command recogniser first). */
     private static volatile short[] carryOver;
+    private static volatile boolean carryForVosk; // true when carryOver starts after the wake word, not before it
 
     public static synchronized String ensureModel() {
         String id = App.str("voiceModel", "en-in");
@@ -398,14 +414,19 @@ public class Voice {
 
     @SuppressLint("MissingPermission")
     private static void loop() {
+        // Keep the audio thread ahead of model/TTS loading; a starved reader drops speech.
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); }
+        catch (Throwable t) { try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); } catch (Throwable ignored) {} }
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        int bufferBytes = Math.max(min, RATE * 2); // 1 s of headroom for CPU spikes
         AudioRecord rec = null;
         Recognizer wake = null, cmd = null;
         NoiseSuppressor ns = null; AutomaticGainControl agc = null; AcousticEchoCanceler aec = null;
         try {
             rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
+                    AudioFormat.ENCODING_PCM_16BIT, bufferBytes);
             if (rec.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("mic");
+            Log.i(TAG, "mic: 16 kHz mono, buffer " + bufferBytes + " bytes");
             int sid = rec.getAudioSessionId();
             // the phone's own clean-up of background noise and echo (works on most phones)
             if (NoiseSuppressor.isAvailable()) { ns = NoiseSuppressor.create(sid); if (ns != null) ns.setEnabled(true); }
@@ -423,12 +444,15 @@ public class Voice {
             short[] buf = new short[RATE / 10]; // 100 ms
             String w = wakeWord();
             ShortBuffer utt = new ShortBuffer(RATE * 12);   // audio of the current wake-recogniser utterance
-            ShortBuffer said = new ShortBuffer(RATE * 15);  // audio of the command (for Whisper)
+            ShortBuffer said = new ShortBuffer(RATE * 20);  // audio of the command (for Whisper)
             ShortBuffer recent = new ShortBuffer(RATE * 2);  // last 2 s, to check whose voice said the wake word
+            ShortBuffer preRoll = new ShortBuffer(RATE * 3 / 2); // 1.5 s before the wake word: keeps the first command word
             boolean kwsOk = WakeWord.ensure();
             Log.i(TAG, "wake word detector: " + (kwsOk ? "keyword spotter" : "speech model (fallback)"));
             long cmdStart = 0, lastVoice = 0;
             String lastPartial = "";
+            boolean cmdHeard = false;
+            double noiseFloor = 300;
             boolean enrollMode = false;
             lastSound = System.currentTimeMillis(); micWarned = false; lvlAt = lastSound; lvlMax = 0;
             long wakeFed = 0; // samples given to the wake recogniser since it was created/reset (its word times count from there)
@@ -442,8 +466,8 @@ public class Voice {
                     if (gen != routeGen) {
                         // the microphone changed: throw away audio half-heard from the old device
                         if (wake != null) { wake.reset(); utt.clear(); wakeFed = 0; }
-                        if (cmd != null) { cmd.reset(); said.clear(); cmdStart = nowMs; lastVoice = nowMs; }
-                        recent.clear();
+                        if (cmd != null) { cmd.reset(); said.clear(); cmdStart = nowMs; lastVoice = nowMs; lastPartial = ""; cmdHeard = false; }
+                        recent.clear(); preRoll.clear(); noiseFloor = 300;
                     }
                 }
                 int n = rec.read(buf, 0, buf.length);
@@ -481,6 +505,7 @@ public class Voice {
                         muted = false;
                     } else {
                         if (wake != null) { wake.reset(); utt.clear(); wakeFed = 0; }
+                        preRoll.clear(); // never feed Nova's own voice into the next command
                         // barge-in: "Hey Nova" while Nova is talking stops it and listens again
                         if (kwsOk && wakeEnabled && enrollListener == null && !commandMode) {
                             String kw = WakeWord.feed(buf, n);
@@ -506,34 +531,52 @@ public class Voice {
                 if (commandMode) {
                     if (cmd == null) {
                         cmd = new Recognizer(model, RATE);
+                        // Vosk's default endpointer cuts at short pauses. LONG waits for a real sentence end.
+                        try { Recognizer.class.getMethod("setEndpointerMode", int.class).invoke(cmd, 2); } catch (Throwable ignored) {}
                         cmdStart = System.currentTimeMillis(); lastVoice = cmdStart; lastPartial = "";
+                        cmdHeard = false;
                         said.clear();
                         short[] carry = carryOver; carryOver = null;
-                        if (carry != null && carry.length > 0) { cmd.acceptWaveForm(carry, carry.length); said.add(carry, carry.length); }
+                        boolean carryForCmd = carryForVosk; carryForVosk = false;
+                        if (carry != null && carry.length > 0) {
+                            // Whisper always gets the pre-roll (it can hear the first word said with the wake word).
+                            said.add(carry, carry.length);
+                            // Vosk only gets carry-over that starts after the wake word, not the wake word itself.
+                            if (carryForCmd) cmd.acceptWaveForm(carry, carry.length);
+                        }
                     }
                     said.add(buf, n);
                     boolean end = cmd.acceptWaveForm(buf, n);
                     long now = System.currentTimeMillis();
                     String text;
+                    boolean changed = false;
                     if (end) text = field(cmd.getResult(), "text");
                     else {
                         String p = field(cmd.getPartialResult(), "partial");
-                        if (!p.equals(lastPartial)) { lastPartial = p; lastVoice = now; Listener cl = cmdListener; if (cl != null) cl.onPartial(p); Overlay.partial(p); }
+                        if (!p.equals(lastPartial)) { lastPartial = p; changed = true; Listener cl = cmdListener; if (cl != null) cl.onPartial(p); Overlay.partial(p); }
                         text = null;
                     }
-                    boolean loud = rms(buf, n) > 900; // someone is still speaking (also non-English words Vosk can't spell)
-                    if (loud) lastVoice = now;
-                    boolean timeout = (now - cmdStart > 15000) || (lastPartial.isEmpty() && !loud && now - lastVoice > 4000 && now - cmdStart > 5000)
-                            || (now - lastVoice > 1800 && now - cmdStart > 1500);
-                    if ((end && !text.isEmpty() && now - lastVoice > 900) || timeout) {
+                    // Adaptive level: Bluetooth headsets are often much quieter than the phone mic.
+                    double level = rms(buf, n);
+                    boolean loud = level > Math.max(300, noiseFloor * 2.4);
+                    if (!loud && !changed) noiseFloor = Math.min(1200, noiseFloor * 0.995 + Math.min(level, 1200) * 0.005);
+                    if (changed || loud) { lastVoice = now; cmdHeard = true; }
+                    // Wait 6 s for the first word, then 2.6 s of silence. The old 1.8 s rule
+                    // cut people off before they started, or in the middle of a sentence.
+                    boolean timeout = (now - cmdStart > 20000)
+                            || (!cmdHeard && now - cmdStart > 6000)
+                            || (cmdHeard && now - lastVoice > 2600);
+                    // Vosk's end-of-utterance is reliable once it has text; finalize it even
+                    // when the same chunk was loud (the old code silently dropped those results).
+                    if ((end && text != null && !text.isEmpty()) || timeout) {
                         if (text == null || text.isEmpty()) text = field(cmd.getFinalResult(), "text");
                         Listener cl = cmdListener;
                         commandMode = false; cmdListener = null;
                         cmd.close(); cmd = null;
                         if (wake != null) { wake.reset(); utt.clear(); wakeFed = 0; }
-                        WakeWord.reset(); recent.clear();
+                        WakeWord.reset(); recent.clear(); preRoll.clear();
                         short[] audio = said.toArray();
-                        String vosk = text;
+                        String vosk = stripWake(text);
                         Log.i(TAG, "command (vosk): '" + vosk + "', " + audio.length / RATE + " s of audio");
                         Chime.end();
                         // better transcription (and Gujarati/Hindi) with Whisper, off this audio thread
@@ -541,7 +584,7 @@ public class Voice {
                             String best = vosk;
                             if (Whisper.ready() && audio.length > RATE / 2) {
                                 String wt = Whisper.transcribe(audio);
-                                if (wt != null && !wt.trim().isEmpty()) best = wt.trim();
+                                if (wt != null && !wt.trim().isEmpty()) best = stripWake(wt.trim());
                             }
                             String fin = best;
                             Log.i(TAG, "command: '" + fin + "'");
@@ -558,6 +601,7 @@ public class Voice {
                 boolean enrolling = enrollListener != null;
                 if (!wakeEnabled && !enrolling) break;
                 recent.add(buf, n);
+                preRoll.add(buf, n);
                 if (enrolling) { enrollCapture(buf, n, lvl); continue; }
                 if (kwsOk && !enrolling) {
                     String kw = WakeWord.feed(buf, n);
@@ -572,6 +616,7 @@ public class Voice {
                         if (sim < App.num("voiceMatch", 45) / 100.0) { Log.i(TAG, "wake ignored: not the owner's voice"); App.emit("voice", App.obj("state", "notyou")); continue; }
                     }
                     recent.clear();
+                    carryPreRoll(preRoll);
                     fireWake();
                     continue;
                 }
@@ -585,6 +630,7 @@ public class Voice {
                     if (!enrolling && !enrolled() && (p.contains("hey " + w) || p.contains("ok " + w) || p.contains("hi " + w))) {
                         Log.i(TAG, "WAKE (partial): " + p);
                         wake.reset(); utt.clear(); wakeFed = 0;
+                        carryPreRoll(preRoll);
                         fireWake();
                     }
                     if (utt.size() > RATE * 10) { wake.reset(); utt.clear(); wakeFed = 0; }
@@ -607,10 +653,16 @@ public class Voice {
                 }
                 Log.i(TAG, "WAKE: " + heard);
                 // keep whatever was said after the wake word ("hey nova what time is it" in one breath)
+                carryOver = null; carryForVosk = false;
                 if (score[1] > 0) {
                     int from = (int) Math.max(0, Math.min(uttAudio.length, score[1] * RATE - uttStart));
-                    if (uttAudio.length - from > RATE / 5) { short[] c = new short[uttAudio.length - from]; System.arraycopy(uttAudio, from, c, 0, c.length); carryOver = c; }
+                    if (uttAudio.length - from > RATE / 5) {
+                        short[] c = new short[uttAudio.length - from];
+                        System.arraycopy(uttAudio, from, c, 0, c.length);
+                        carryOver = c; carryForVosk = true;
+                    }
                 }
+                preRoll.clear();
                 fireWake();
             }
         } catch (Throwable t) {
@@ -648,6 +700,31 @@ public class Voice {
     private static void fireWake() {
         Listener wl = wakeListener;
         if (wl != null) { commandMode = true; cmdListener = null; App.MAIN.post(wl::onWake); }
+    }
+
+    /** Keeps the audio just before the wake word, so "Hey Nova, play ..." does not lose "play". */
+    private static void carryPreRoll(ShortBuffer preRoll) {
+        short[] p = preRoll.toArray();
+        preRoll.clear();
+        if (p.length == 0) return;
+        int keep = Math.min(p.length, RATE * 3 / 2); // 1.5 s is enough for the wake word + first word
+        short[] c = new short[keep];
+        System.arraycopy(p, p.length - keep, c, 0, keep);
+        carryOver = c;
+        carryForVosk = false; // this includes the wake word; Vosk must start after it
+    }
+
+    /** Removes a leading "Hey <name>" from a command (Whisper hears it in the pre-roll). */
+    static String stripWake(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        if (s.isEmpty()) return s;
+        String name = App.name();
+        String re = "(?i)^\\s*(?:(?:hey|hi|ok|a)\\s+)?(?:"
+                + java.util.regex.Pattern.quote(name) + "|" + java.util.regex.Pattern.quote(wakeWord())
+                + ")\\b[\\s,.:;!?\\-]*";
+        String out = s.replaceFirst(re, "").trim();
+        return out.isEmpty() ? s : out;
     }
 
     /**

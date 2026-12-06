@@ -83,6 +83,7 @@ public class App extends Application {
                 "chatModel", p.getString("chatModel", "auto"),
                 "onlyMe", p.getBoolean("onlyMe", true),
                 "useWhisper", p.getBoolean("useWhisper", true),
+                "useHeadsetMic", p.getBoolean("useHeadsetMic", true),
                 "voiceMatch", p.getInt("voiceMatch", 45));
     }
 
